@@ -476,6 +476,7 @@ The servers that make up one tocsin, for when it runs on more than one host. Wit
 | `public_keys` | strings | `[]` | The public halves of this node's keys, `ed25519:` and 44 characters of base64, as `tocsin node keygen` prints them. Safe to commit. A push is accepted when any of them verifies it, so list the old and the new key while rotating, then drop the old. No key may be listed under two nodes. |
 | `push_to` | node ids | `[]` | The nodes this one pushes its results to. Not itself, not a retired node, and each with a `url`. A node that pushes needs [`[server] node_key`](#server). |
 | `retired` | boolean | `false` | The node no longer runs. Its id and history stay; no server may run as it, and nothing may push to it or name it in `[federation]`. |
+| `keep_store` | store id | none | The one store, 32 lowercase hex digits as `GET /api/v1/federation/nodes` lists it, whose pushes this node is taken from. Every other store of the node is retired, what it has open withdrawn, and its pushes refused with 403; the kept store is active again even after a newer one replaced it or the node was conflicted, with the outages that replacement withdrew reopened. Not with `retired`. |
 
 ```toml
 [[node]]

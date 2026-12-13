@@ -263,8 +263,11 @@ deletes.
 ### `outage`
 
 A machine-detected outage of one check on one node. The only change ever made
-to a row is setting `ended_at`, `ending` and `ended_seq` together, once; the
-`outage_only_ends` trigger aborts any other `UPDATE`, and `outage_numbered`
+to a row is setting `ended_at`, `ending` and `ended_seq` together, once, and,
+since 0023, clearing all three of a `withdrawn` end, which is how a node
+keeping a store (`[[node]] keep_store`) gets back the outages a newer store
+withdrew; the `outage_only_ends` trigger aborts any other `UPDATE`, and
+`outage_numbered`
 aborts an insert without `opened_seq`, or with `ended_seq` set exactly when
 `ended_at` is not. A partial unique index (`outage_open`) allows at most one open
 outage (`ended_at IS NULL`) per check per node. Outages are kept indefinitely:
@@ -555,6 +558,7 @@ one; a partial unique index (`node_store_local`) allows only one such row.
 | `first_seen_at`, `last_push_at` | integer | When the row was made, and when the last push from that store was applied, both by this server's clock. Every applied push, empty or not, moves `last_push_at`. |
 | `next_seq` | integer | The next sequence number this store will stamp; set on the local row only, and at least 1. Each outage open and end takes one. |
 | `superseded_at` | integer | When a newer store of the same node replaced this one, as a rebuilt node's fresh database does; the row is then `retired`. Null otherwise. Added by 0022. |
+| `kept_at` | integer | When the configuration first kept this store (`[[node]] keep_store`); every other store of the node is then refused as retired. Null when the store is not kept. Added by 0023. |
 
 A row with `local = 0` is made the first time a batch from that store is
 applied. Applying a batch is idempotent: results and outages already stored
@@ -571,7 +575,11 @@ their alerts end as ended by the configuration) in the same transaction
 that applies the batch. A replaced store that pushes again, or a batch that
 differs from what its store sent before, means two machines are pushing as
 one node: every store of the node is marked `conflicted`, which refuses
-all of them until the node is retired. Retiring a node in the configuration
+all of them until the node is retired, or one store is kept. Keeping a
+store (`keep_store`) retires the node's other stores as replaced, reopens
+the outages its own replacement withdrew, and marks it `kept_at`, so a
+push from any other store of the node is refused as retired, never read
+as a conflict. Retiring a node in the configuration
 retires its stores and withdraws their open outages the same way, at
 startup and at every reload. A result dated before `purged_before` is skipped and
 counted; a result or outage change dated past `FUTURE_TOLERANCE` stops

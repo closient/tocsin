@@ -470,7 +470,7 @@
             }
           },
           "403": {
-            "description": "The node, or the store it pushed from, is retired",
+            "description": "The node, or the store it pushed from, is retired, or the node keeps another store",
             "content": {
               "application/json": {
                 "schema": {

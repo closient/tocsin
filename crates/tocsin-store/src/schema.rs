@@ -36,6 +36,7 @@ static MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("../migrations/0020_push_rewinds.sql")),
     M::up(include_str!("../migrations/0021_alert_arrived_late.sql")),
     M::up(include_str!("../migrations/0022_store_superseded.sql")),
+    M::up(include_str!("../migrations/0023_reopen_withdrawn.sql")),
 ];
 
 /// How long a connection waits for another process's lock before failing.

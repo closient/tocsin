@@ -40,6 +40,15 @@ pub struct Node {
     /// into its own; no server may run as it.
     #[serde(default)]
     pub retired: bool,
+    /// The one store, a database's 32 lowercase hex digit id, this node's
+    /// pushes are taken from. Every other store of the node is retired and
+    /// refused with 403, and the kept one is taken again even after a
+    /// newer store replaced it or the node was conflicted: the way out
+    /// when a rebuilt node's old database is restored
+    /// (docs/design/federation.md, "Duplicate node ids"). Not with
+    /// `retired`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_store: Option<String>,
 }
 
 /// `[federation]`: settings every node of a federation shares. Required

@@ -1043,6 +1043,29 @@ impl<'a> Loader<'a> {
             if let Some(url) = &value.url {
                 self.url(&origin.key("url"), url);
             }
+            if let Some(kept) = &value.keep_store {
+                let at = origin.key("keep_store");
+                if value.retired {
+                    self.report(
+                        &at,
+                        "a retired node keeps no store",
+                        Some("remove `keep_store`, or `retired`".to_owned()),
+                    );
+                } else if kept.len() != 32
+                    || !kept
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                {
+                    self.report(
+                        &at,
+                        format!("`{kept}` is not a store id"),
+                        Some(
+                            "a store id is 32 lowercase hex digits, as `GET /api/v1/federation/nodes` lists it"
+                                .to_owned(),
+                        ),
+                    );
+                }
+            }
             let mut seen = HashSet::new();
             for (index, target) in value.push_to.iter().enumerate() {
                 let at = origin.key("push_to").index(index);

@@ -352,7 +352,18 @@ to the host name.
   node: the old store's open outages are withdrawn when the new store's
   first batch lands. If the old store pushes again, the node is marked
   `conflicted`, both are refused, and it alerts until an operator retires
-  one machine.
+  one machine, or names the store to keep with `[[node]] keep_store`.
+  Keeping a store retires every other store of the node and withdraws
+  what they have open; the kept store is active again, and the outages
+  its replacement withdrew reopen as they were, so its real ends land at
+  the seqs it numbered them with. Reopening sends nothing: their alerts,
+  ended by the withdrawal, stay ended, and a hub that later takes over
+  alerting for the node pages for a reopened outage still open as for any
+  other it holds. A push from any other store is refused with 403: the
+  ingest route refuses it before it is read, and the store, which marks
+  the kept store, refuses it as retired, so not even a push already in
+  flight across a reload conflicts the node again. The mark goes when the
+  configuration stops keeping that store.
 - **A host name that changes**: Docker gives a container its id as host
   name unless `--hostname` is set, so every recreated container is a new
   node. When federation is configured, `node_id` must be given
@@ -684,7 +695,8 @@ a warning and withdraws the old store's open outages; the old store
 pushing again marks the node `conflicted` and alerts.
 Acceptance: each of the three paths has a test that ends in the stated
 outage, alert and node state; a conflicted node stays refused across a
-hub restart until its config changes.
+hub restart until its config changes, by retiring the node or keeping
+one store.
 
 **9. Multi-location checks with a quorum.**
 `nodes` and `quorum` on checks (heartbeats: exactly one node);

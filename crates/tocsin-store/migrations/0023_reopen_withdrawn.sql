@@ -7,6 +7,13 @@
 -- were, so their real ends arrive from the kept store at the seqs it
 -- numbered them with. Only the end is cleared, all three columns of it;
 -- nothing else of the outage changes.
+--
+-- `node_store.kept_at` marks the store a node keeps, from when it was
+-- first kept: every other store of that node is refused as retired, never
+-- read as a second machine, so a stray push can't conflict the node again.
+-- It is cleared once the configuration no longer keeps that store.
+ALTER TABLE node_store ADD COLUMN kept_at INTEGER;
+
 DROP TRIGGER outage_only_ends;
 
 CREATE TRIGGER outage_only_ends

@@ -1105,26 +1105,7 @@ async fn a_replaced_store_pushing_again_conflicts_the_node_across_a_restart() {
 #[tokio::test]
 async fn keeping_the_restored_store_undoes_its_replacement_and_ends_the_conflict() {
     let fixture = open();
-    let started = noon() - 120_000;
-    apply_from(
-        &fixture,
-        from(STORE, vec![open_change(1_000, 1, started)]),
-        alerting(1, true, None),
-        noon(),
-    )
-    .await
-    .unwrap();
-    let replaced_at = noon() + 60_000;
-    apply_from(
-        &fixture,
-        from(REBUILT, vec![open_change(1, 1, noon() + 30_000)]),
-        BTreeMap::new(),
-        replaced_at,
-    )
-    .await
-    .unwrap();
-    let outcome = apply_from(&fixture, from(STORE, vec![]), BTreeMap::new(), replaced_at).await;
-    assert!(matches!(outcome, Err(Error::Conflict(_))), "{outcome:?}");
+    conflicted_by_a_rebuilt_store(&fixture).await;
 
     let kept_at = noon() + 120_000;
     let queued = fixture
@@ -1200,6 +1181,86 @@ async fn keeping_the_restored_store_undoes_its_replacement_and_ends_the_conflict
         [],
     );
     assert!(refused.is_err(), "{refused:?}");
+}
+
+/// A real store's outage alerted at noon, then a rebuilt node's fresh
+/// store replaced it, withdrawing that outage, and the real store pushed
+/// again, which conflicted the node.
+async fn conflicted_by_a_rebuilt_store(fixture: &Fixture) {
+    apply_from(
+        fixture,
+        from(STORE, vec![open_change(1_000, 1, noon() - 120_000)]),
+        alerting(1, true, None),
+        noon(),
+    )
+    .await
+    .unwrap();
+    let replaced_at = noon() + 60_000;
+    apply_from(
+        fixture,
+        from(REBUILT, vec![open_change(1, 1, noon() + 30_000)]),
+        BTreeMap::new(),
+        replaced_at,
+    )
+    .await
+    .unwrap();
+    let outcome = apply_from(fixture, from(STORE, vec![]), BTreeMap::new(), replaced_at).await;
+    assert!(matches!(outcome, Err(Error::Conflict(_))), "{outcome:?}");
+}
+
+/// Once a node keeps a store, the store itself refuses every other store
+/// of the node as retired: a stray push, even one the ingest route let
+/// through before a reload swapped its configuration, never conflicts the
+/// node again. Reopening paged nobody, but a hub taking over for the node
+/// pages for the reopened outage still open, as for any other it holds.
+/// When the configuration stops keeping the store, a replaced store
+/// pushing again is two machines as one node again.
+#[tokio::test]
+async fn a_kept_store_refuses_the_nodes_others_as_retired_until_it_is_no_longer_kept() {
+    let fixture = open();
+    conflicted_by_a_rebuilt_store(&fixture).await;
+    let kept_at = noon() + 120_000;
+    fixture
+        .store
+        .keep_stores(vec![(REMOTE.into(), STORE.into())], kept_at)
+        .await
+        .unwrap();
+    let kept = [
+        (STORE.to_owned(), "active".to_owned()),
+        (REBUILT.to_owned(), "retired".to_owned()),
+    ];
+    let reopened = outages(&fixture.path);
+    for stray in [REBUILT, "00112233445566778899aabbccddeeff"] {
+        let outcome = apply_from(&fixture, from(stray, vec![]), BTreeMap::new(), kept_at).await;
+        assert!(matches!(outcome, Err(Error::Retired(_))), "{outcome:?}");
+    }
+    assert_eq!(states(&fixture.path), kept);
+    assert_eq!(outages(&fixture.path), reopened);
+
+    assert_eq!(fixture.store.alerts().await.unwrap().len(), 1);
+    let taken = fixture
+        .store
+        .take_over(
+            LOCAL.into(),
+            |_: &NewOutage| RemoteAlerting {
+                opens: true,
+                ..alerting(1, true, Some(noon())).remove(&1).unwrap()
+            },
+            kept_at,
+        )
+        .await
+        .unwrap();
+    assert_eq!(taken, 1);
+    let alerts = fixture.store.alerts().await.unwrap();
+    assert_eq!(alerts.len(), 2);
+    assert_eq!(
+        (alerts[1].outage_id, alerts[1].ended_at_ms),
+        (Some(1), None)
+    );
+
+    fixture.store.keep_stores(vec![], kept_at).await.unwrap();
+    let outcome = apply_from(&fixture, from(REBUILT, vec![]), BTreeMap::new(), kept_at).await;
+    assert!(matches!(outcome, Err(Error::Conflict(_))), "{outcome:?}");
 }
 
 /// Retiring a node in the configuration withdraws what it has open and

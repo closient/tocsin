@@ -356,10 +356,14 @@ to the host name.
   Keeping a store retires every other store of the node and withdraws
   what they have open; the kept store is active again, and the outages
   its replacement withdrew reopen as they were, so its real ends land at
-  the seqs it numbered them with. Their alerts stay ended: a reopened
-  outage that is still down does not page again. A push from any other
-  store is refused with 403 before it is read, so it never conflicts the
-  node again.
+  the seqs it numbered them with. Reopening sends nothing: their alerts,
+  ended by the withdrawal, stay ended, and a hub that later takes over
+  alerting for the node pages for a reopened outage still open as for any
+  other it holds. A push from any other store is refused with 403: the
+  ingest route refuses it before it is read, and the store, which marks
+  the kept store, refuses it as retired, so not even a push already in
+  flight across a reload conflicts the node again. The mark goes when the
+  configuration stops keeping that store.
 - **A host name that changes**: Docker gives a container its id as host
   name unless `--hostname` is set, so every recreated container is a new
   node. When federation is configured, `node_id` must be given

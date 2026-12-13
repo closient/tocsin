@@ -1382,8 +1382,9 @@ impl Store {
     /// one replaced, or it ends or opens an outage differently from how the
     /// same store did before: each of the last two marks every store of
     /// the node conflicted, so its pushes are refused until it is retired;
-    /// [`Error::Retired`] if its store was retired with its node; otherwise
-    /// the write fails.
+    /// [`Error::Retired`] if its store was retired with its node, or its
+    /// node keeps another store ([`Store::keep_stores`]); otherwise the
+    /// write fails.
     pub async fn apply_batch(
         &self,
         batch: RemoteBatch,
@@ -1418,8 +1419,10 @@ impl Store {
     /// every other store of the node is retired as replaced and what it
     /// has open is withdrawn, its alerts ending as [`EndedBy::Config`];
     /// the kept store is active again, with the outages a newer store's
-    /// arrival withdrew reopened as it left them. A node already pinned
-    /// is unchanged. Returns how many deliveries it queued.
+    /// arrival withdrew reopened as it left them, and marked kept, so
+    /// [`Store::apply_batch`] refuses every other store of the node as
+    /// retired; a store no longer in `kept` loses that mark. A node already
+    /// pinned is unchanged. Returns how many deliveries it queued.
     ///
     /// # Errors
     ///

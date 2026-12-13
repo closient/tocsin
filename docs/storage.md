@@ -263,8 +263,11 @@ deletes.
 ### `outage`
 
 A machine-detected outage of one check on one node. The only change ever made
-to a row is setting `ended_at`, `ending` and `ended_seq` together, once; the
-`outage_only_ends` trigger aborts any other `UPDATE`, and `outage_numbered`
+to a row is setting `ended_at`, `ending` and `ended_seq` together, once, and,
+since 0023, clearing all three of a `withdrawn` end, which is how a node
+keeping a store (`[[node]] keep_store`) gets back the outages a newer store
+withdrew; the `outage_only_ends` trigger aborts any other `UPDATE`, and
+`outage_numbered`
 aborts an insert without `opened_seq`, or with `ended_seq` set exactly when
 `ended_at` is not. A partial unique index (`outage_open`) allows at most one open
 outage (`ended_at IS NULL`) per check per node. Outages are kept indefinitely:

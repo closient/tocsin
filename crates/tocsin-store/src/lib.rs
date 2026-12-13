@@ -1413,6 +1413,23 @@ impl Store {
             .await
     }
 
+    /// Pins each node of `kept`, `(node id, store id)` pairs the
+    /// configuration gives as `keep_store`, to that store at `now_ms`:
+    /// every other store of the node is retired as replaced and what it
+    /// has open is withdrawn, its alerts ending as [`EndedBy::Config`];
+    /// the kept store is active again, with the outages a newer store's
+    /// arrival withdrew reopened as it left them. A node already pinned
+    /// is unchanged. Returns how many deliveries it queued.
+    ///
+    /// # Errors
+    ///
+    /// The write fails; nothing is changed.
+    pub async fn keep_stores(&self, kept: Vec<(String, String)>, now_ms: i64) -> Result<usize> {
+        self.writer
+            .run(move |conn| federation::keep_stores(conn, &kept, now_ms))
+            .await
+    }
+
     /// Every other node's store this database knows: each one whose pushes
     /// were applied here, by node, then by when it was first seen.
     ///

@@ -62,7 +62,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         (status = 200, description = "Applied and committed", body = BatchReceipt),
         (status = 400, description = "The body is not JSON", body = ErrorBody),
         (status = 401, description = "A header is missing, the node is unknown, or the signature does not verify", body = ErrorBody),
-        (status = 403, description = "The node, or the store it pushed from, is retired", body = ErrorBody),
+        (status = 403, description = "The node, or the store it pushed from, is retired, or the node keeps another store", body = ErrorBody),
         (status = 409, description = "The node is conflicted, this store was replaced by a newer one and pushed again, or the batch conflicts with what its store sent before, as two machines pushing as one node do", body = ErrorBody),
         (status = 413, description = "The body is too large", body = ErrorBody),
         (status = 422, description = "A row is another node's, out of order, or holds a bad value", body = ErrorBody),
@@ -91,6 +91,13 @@ pub async fn push_batch(
     if node.retired {
         return Err(ApiError::forbidden(format!(
             "node {node_id} is retired: its pushes are refused"
+        )));
+    }
+    // Refused here, before the store reads it, so a stray store of a
+    // pinned node never marks the node conflicted again.
+    if let Some(kept) = node.keep_store.as_deref().filter(|kept| *kept != store) {
+        return Err(ApiError::forbidden(format!(
+            "node {node_id} keeps store {kept}: pushes from store {store} are refused"
         )));
     }
     let batch: Batch = error::parse(&body)?;

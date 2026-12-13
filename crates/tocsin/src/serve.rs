@@ -450,6 +450,7 @@ impl Monitor {
         end_alerts_without_notifier(store, &notifiers, Removed::WhileStopped).await?;
         // Their resolves go out once the worker starts.
         retire_nodes(store, config).await?;
+        keep_stores(store, config).await?;
         let router = Arc::new(Router::new(config));
         leave_to_alert_order(store, &router).await?;
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -587,6 +588,9 @@ impl Monitor {
             .await
             .map_err(ReloadError::Unfinished)?
             + retire_nodes(&self.store, config)
+                .await
+                .map_err(ReloadError::Unfinished)?
+            + keep_stores(&self.store, config)
                 .await
                 .map_err(ReloadError::Unfinished)?
             + leave_to_alert_order(&self.store, &self.router)
@@ -731,6 +735,41 @@ async fn retire_nodes(store: &Store, config: &Config) -> Result<usize, Failure> 
         tracing::warn!(
             alerts = queued,
             "withdrew the open outages of retired nodes and ended their alerts"
+        );
+    }
+    Ok(queued)
+}
+
+/// Pins every node `config` gives a `keep_store` to that store: its other
+/// stores are retired and what they have open withdrawn, and the kept one
+/// is active again with what its replacement withdrew reopened. Returns
+/// how many deliveries it queued.
+async fn keep_stores(store: &Store, config: &Config) -> Result<usize, Failure> {
+    let kept: Vec<(String, String)> = config
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            node.keep_store
+                .as_ref()
+                .map(|kept| (node.id.to_string(), kept.clone()))
+        })
+        .collect();
+    if kept.is_empty() {
+        return Ok(0);
+    }
+    let queued = store
+        .keep_stores(kept, tocsin_store::now_ms())
+        .await
+        .map_err(|error| {
+            Failure::new(
+                Exit::Runtime,
+                format!("cannot pin nodes to their kept stores: {error}"),
+            )
+        })?;
+    if queued > 0 {
+        tracing::warn!(
+            alerts = queued,
+            "withdrew the open outages of stores a kept store replaces and ended their alerts"
         );
     }
     Ok(queued)

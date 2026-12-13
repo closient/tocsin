@@ -596,6 +596,41 @@ async fn a_retired_store_is_refused_though_its_node_is_not() {
     assert_eq!(stored_results(&database), 0);
 }
 
+#[tokio::test]
+async fn a_store_other_than_the_one_its_node_keeps_is_refused_before_the_store_reads_it() {
+    let kept = "fedcba9876543210fedcba9876543210";
+    let api = api_with(
+        config_text().replace(
+            "push_to = [\"hub\"]",
+            &format!("push_to = [\"hub\"]\nkeep_store = \"{kept}\""),
+        ),
+        Snapshot::default(),
+    );
+    let mut sent = batch();
+    sent.results = vec![result(1, "spoke")];
+    let (status, body) = api.push(&sent).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body["message"].as_str().unwrap().contains(kept), "{body}");
+    // Never recorded, so never a store that could conflict the node.
+    assert_eq!(
+        api.state.store.remote_stores().await.unwrap(),
+        Vec::<RemoteStore>::new()
+    );
+
+    let mut from_kept = batch();
+    from_kept.store = kept.into();
+    let (status, body) = api
+        .push_as(
+            Push {
+                store: Some(kept),
+                ..Push::default()
+            },
+            &from_kept,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 fn stored_results(database: &rusqlite::Connection) -> i64 {
     database
         .query_row("SELECT count(*) FROM check_result", [], |row| row.get(0))

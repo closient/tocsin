@@ -1165,6 +1165,13 @@
           ],
           "description": "The node's id, which a server running as it gives as `--node`,\n`TOCSIN_NODE_ID` or `[server] node_id`."
         },
+        "keep_store": {
+          "description": "The one store, a database's 32 lowercase hex digit id, this node's\npushes are taken from. Every other store of the node is retired and\nrefused with 403, and the kept one is taken again even after a\nnewer store replaced it or the node was conflicted: the way out\nwhen a rebuilt node's old database is restored\n(docs/design/federation.md, \"Duplicate node ids\"). Not with\n`retired`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "public_keys": {
           "description": "The public keys of the node's `[server] node_key`, as `tocsin node\nkeygen` prints them. A push from the node is accepted if any of\nthem verifies it, so two are listed during a rotation.",
           "items": {

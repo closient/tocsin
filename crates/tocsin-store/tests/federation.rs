@@ -1095,6 +1095,113 @@ async fn a_replaced_store_pushing_again_conflicts_the_node_across_a_restart() {
     );
 }
 
+/// What happened to operations-01 on 2026-11-29: a fresh install pushed
+/// from a new store, replacing the node's real one and withdrawing its
+/// open outage; the real database was restored and pushed again, which
+/// conflicted the node. Keeping the real store retires the stray one,
+/// withdrawing what it opened, reopens what its arrival withdrew exactly
+/// as it was, and takes the real store's queued end at the seq it was
+/// numbered with; running it again changes nothing.
+#[tokio::test]
+async fn keeping_the_restored_store_undoes_its_replacement_and_ends_the_conflict() {
+    let fixture = open();
+    let started = noon() - 120_000;
+    apply_from(
+        &fixture,
+        from(STORE, vec![open_change(1_000, 1, started)]),
+        alerting(1, true, None),
+        noon(),
+    )
+    .await
+    .unwrap();
+    let replaced_at = noon() + 60_000;
+    apply_from(
+        &fixture,
+        from(REBUILT, vec![open_change(1, 1, noon() + 30_000)]),
+        BTreeMap::new(),
+        replaced_at,
+    )
+    .await
+    .unwrap();
+    let outcome = apply_from(&fixture, from(STORE, vec![]), BTreeMap::new(), replaced_at).await;
+    assert!(matches!(outcome, Err(Error::Conflict(_))), "{outcome:?}");
+
+    let kept_at = noon() + 120_000;
+    let queued = fixture
+        .store
+        .keep_stores(vec![(REMOTE.into(), STORE.into())], kept_at)
+        .await
+        .unwrap();
+    assert_eq!(queued, 0, "the stray store's outage had no alert to end");
+    let kept = [
+        (STORE.to_owned(), "active".to_owned()),
+        (REBUILT.to_owned(), "retired".to_owned()),
+    ];
+    assert_eq!(states(&fixture.path), kept);
+    assert_eq!(superseded_at(&fixture.path, STORE), None);
+    assert_eq!(superseded_at(&fixture.path, REBUILT), Some(kept_at));
+    let reopened = [
+        (STORE.to_owned(), 1, None, None, 1_000, None),
+        (
+            REBUILT.to_owned(),
+            1,
+            Some("withdrawn".to_owned()),
+            Some(kept_at),
+            1,
+            Some(2),
+        ),
+    ];
+    assert_eq!(outages(&fixture.path), reopened);
+
+    // Idempotent: a restart or a reload runs it again.
+    let again = fixture
+        .store
+        .keep_stores(vec![(REMOTE.into(), STORE.into())], kept_at + 60_000)
+        .await
+        .unwrap();
+    assert_eq!(again, 0);
+    assert_eq!(states(&fixture.path), kept);
+    assert_eq!(superseded_at(&fixture.path, REBUILT), Some(kept_at));
+    assert_eq!(outages(&fixture.path), reopened);
+
+    // The real store's backlog: the end it numbered after its open, then
+    // a new outage, both taken.
+    let ended = noon() + 90_000;
+    apply_from(
+        &fixture,
+        from(
+            STORE,
+            vec![end_change(1_001, 1, ended), open_change(1_002, 2, ended)],
+        ),
+        BTreeMap::new(),
+        kept_at + 60_000,
+    )
+    .await
+    .unwrap();
+    let after = outages(&fixture.path);
+    let real = after
+        .iter()
+        .find(|row| row.0 == STORE && row.1 == 1)
+        .unwrap();
+    assert_eq!((real.3, real.5), (Some(ended), Some(1_001)), "{after:?}");
+    assert_ne!(real.2.as_deref(), Some("withdrawn"), "{after:?}");
+    assert!(
+        after
+            .iter()
+            .any(|row| row.0 == STORE && row.1 == 2 && row.3.is_none()),
+        "{after:?}"
+    );
+    assert_eq!(states(&fixture.path), kept);
+
+    // Only a withdrawn end can be taken back; a real one stays.
+    let refused = raw(&fixture.path).execute(
+        "UPDATE outage SET ended_at = NULL, ending = NULL, ended_seq = NULL
+         WHERE ending = 'recovered'",
+        [],
+    );
+    assert!(refused.is_err(), "{refused:?}");
+}
+
 /// Retiring a node in the configuration withdraws what it has open and
 /// ends its alerts by config; running it again changes nothing.
 #[tokio::test]

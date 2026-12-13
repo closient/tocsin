@@ -298,6 +298,7 @@ Listing nodes makes `node_id` required and limits it to the listed ids. Without 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
 | `id` | [`Id`](#type-id) | yes |  | The node's id, which a server running as it gives as `--node`, `TOCSIN_NODE_ID` or `[server] node_id`. |
+| `keep_store` | string |  |  | The one store, a database's 32 lowercase hex digit id, this node's pushes are taken from. Every other store of the node is retired and refused with 403, and the kept one is taken again even after a newer store replaced it or the node was conflicted: the way out when a rebuilt node's old database is restored (docs/design/federation.md, "Duplicate node ids"). Not with `retired`. |
 | `public_keys` | array of [`PublicKey`](#type-publickey) |  |  | The public keys of the node's `[server] node_key`, as `tocsin node keygen` prints them. A push from the node is accepted if any of them verifies it, so two are listed during a rotation. |
 | `push_to` | array of [`Id`](#type-id) |  |  | The nodes this node pushes its results and outages to. Each needs a `url`. |
 | `retired` | boolean |  | `false` | Whether the node has been decommissioned. Its entry stays, so its id is never reused for another machine whose history would merge into its own; no server may run as it. |

@@ -2195,6 +2195,38 @@ fn federation_references_are_checked() {
     assert_eq!(found, expected);
 }
 
+#[test]
+fn keep_store_names_one_store_of_a_node_still_in_service() {
+    let config = |b: &str, c: &str| {
+        format!(
+            "[server]\nnode_id = \"a\"\n\n\
+             [[node]]\nid = \"a\"\n\n\
+             [[node]]\nid = \"b\"\n{b}\n\n\
+             [[node]]\nid = \"c\"\n{c}\n\n\
+             [federation]\ndefault_nodes = [\"a\"]\n"
+        )
+    };
+    let kept = "keep_store = \"0123456789abcdef0123456789abcdef\"";
+    let config_with_kept = run(&[("f.toml", &config(kept, ""))]).unwrap();
+    assert_eq!(
+        config_with_kept.nodes[1].keep_store.as_deref(),
+        Some("0123456789abcdef0123456789abcdef")
+    );
+    assert_eq!(
+        errors(&[(
+            "f.toml",
+            &config(
+                "keep_store = \"0123456789ABCDEF0123456789ABCDEF\"",
+                &format!("retired = true\n{kept}")
+            )
+        )]),
+        [
+            "f.toml:9:14: `0123456789ABCDEF0123456789ABCDEF` is not a store id",
+            "f.toml:14:14: a retired node keeps no store",
+        ]
+    );
+}
+
 /// [`federation`] with a retired node `old`, and a route sending the
 /// `heartbeats` listed to a Slack notifier, on line 10 of `notify.toml`.
 fn node_route(heartbeats: &str) -> [(&'static str, String); 2] {

@@ -607,6 +607,86 @@ pub(crate) fn retire_nodes(
     Ok(queued)
 }
 
+/// Pins each node of `kept`, `(node id, store id)` pairs the configuration
+/// gives as `keep_store`, to that one store, in one transaction. Every
+/// other store of the node is retired as replaced and what it has open is
+/// withdrawn. The kept store is made active again; if a newer store had
+/// replaced it, the outages that replacement withdrew are reopened
+/// exactly as the store left them, so its own queued ends and opens apply
+/// in its own order. Its alerts, ended by the withdrawal, stay ended: the
+/// store's queued ends resolve nothing twice. Nothing changes once a node
+/// is pinned, so running it at every start and reload is cheap. Returns
+/// the alert deliveries queued.
+pub(crate) fn keep_stores(
+    conn: &mut Connection,
+    kept: &[(String, String)],
+    now_ms: i64,
+) -> Result<usize> {
+    let transaction = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut queued = 0;
+    for (node_id, store_id) in kept {
+        let others = transaction
+            .prepare_cached(
+                "SELECT id FROM node_store WHERE node_id = ?1 AND store_id <> ?2 AND local = 0",
+            )?
+            .query_map(params![node_id, store_id], |row| row.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for row in others {
+            // Retired as replaced, so `admit` never reads the node as
+            // retired; refusing its pushes is the ingest route's job.
+            transaction
+                .prepare_cached(
+                    "UPDATE node_store SET state = ?2, superseded_at = coalesce(superseded_at, ?3)
+                     WHERE id = ?1 AND (state <> ?2 OR superseded_at IS NULL)",
+                )?
+                .execute(params![row, wire::StoreState::Retired.as_str(), now_ms])?;
+            queued += withdraw_store_outages(&transaction, row, now_ms)?;
+        }
+        let own = transaction
+            .prepare_cached(
+                "SELECT id, superseded_at FROM node_store
+                 WHERE node_id = ?1 AND store_id = ?2 AND local = 0",
+            )?
+            .query_row(params![node_id, store_id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
+            })
+            .optional()?;
+        let Some((row, superseded_at)) = own else {
+            continue;
+        };
+        if let Some(superseded_at) = superseded_at {
+            reopen_replaced_outages(&transaction, row, superseded_at)?;
+        }
+        transaction
+            .prepare_cached(
+                "UPDATE node_store SET state = ?2, superseded_at = NULL
+                 WHERE id = ?1 AND (state <> ?2 OR superseded_at IS NOT NULL)",
+            )?
+            .execute(params![row, wire::StoreState::Active.as_str()])?;
+    }
+    transaction.commit()?;
+    Ok(queued)
+}
+
+/// Reopens the outages of store `row` that [`replace_store`] withdrew when
+/// a newer store replaced it at `superseded_at`: each one ended
+/// `withdrawn` at that instant (or its start, if later) with the seq
+/// straight after its open, which is how [`withdraw_store_outages`] ends
+/// one. An outage the store itself withdrew keeps its end.
+fn reopen_replaced_outages(conn: &Connection, row: i64, superseded_at: i64) -> Result<usize> {
+    Ok(conn
+        .prepare_cached(
+            "UPDATE outage SET ended_at = NULL, ending = NULL, ended_seq = NULL
+             WHERE origin_store = ?1 AND ending = ?2 AND ended_seq = opened_seq + 1
+               AND ended_at = max(?3, started_at)",
+        )?
+        .execute(params![
+            row,
+            OutageEnding::Withdrawn.as_str(),
+            superseded_at
+        ])?)
+}
+
 /// The `node_store` row for the batch's store, made on first sight, its
 /// last push moved to `now_ms`.
 fn remote_store(conn: &Connection, batch: &RemoteBatch, now_ms: i64) -> Result<i64> {

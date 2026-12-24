@@ -290,7 +290,19 @@ async fn remote_checks(
         .map(|check| check.id.as_str().to_owned())
         .collect();
     let open = state.store.open_outages(node).await?;
-    let up = state.store.last_up(node, ids.clone()).await?;
+    // An open outage decides a check's health, so only the rest ask when
+    // they were last up: that walks back to the newest `up` result, and a
+    // check that is out may have none for a long way.
+    let not_out = ids
+        .iter()
+        .filter(|id| {
+            !open
+                .iter()
+                .any(|outage| outage.subject_kind == SubjectKind::Check && outage.check_id == **id)
+        })
+        .cloned()
+        .collect();
+    let up = state.store.last_up(node, not_out).await?;
     let latest = state.store.latest_results(node, ids.clone()).await?;
     let heard = liveness == Some(Health::Up);
     Ok(ids

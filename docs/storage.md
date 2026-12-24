@@ -251,7 +251,10 @@ trigger aborts every `UPDATE`. `DELETE` stays open for retention. The
 | `origin_store`, `origin_id` | integer | For a result another node pushed: its store's `node_store` row and the result's id there, unique together (`check_result_origin`) so a batch applied twice stores it once. Both null on local rows, never one alone. Added by 0019. |
 
 Indexes: `(check_id, started_at)` for one check's history,
-`(node_id, started_at)` for one node's results, a covering
+`(node_id, started_at)` for one node's results,
+`(node_id, check_id, started_at, health)` for one node's results of one
+check (added by 0024; a restart and `/api/v1/federation/nodes` look up
+every configured check, most of which a node may never have run), a covering
 `(started_at, check_id, node_id, health)` so rollups and retention
 scan by time without touching the table, and the same columns over
 heartbeat rows only (`WHERE kind = 'heartbeat'`, added by 0006). A rollup

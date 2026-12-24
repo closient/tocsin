@@ -97,25 +97,36 @@ pub(crate) fn open_elsewhere(conn: &Connection, node_id: &str) -> Result<Vec<Out
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The newest `up` result of one node's check. Like [`OLDEST`] and
+/// [`LATEST`], it seeks `check_result_by_node_check`: any other index reads
+/// rows of other checks or other nodes, as many as there are.
+const LATEST_UP: &str = "SELECT started_at FROM check_result
+     WHERE check_id = ?1 AND node_id = ?2 AND health = 'up'
+     ORDER BY started_at DESC LIMIT 1";
+
+/// When the latest outage of one node's check ended.
+const LAST_ENDED: &str = "SELECT max(ended_at) FROM outage
+     WHERE subject_kind = 'check' AND check_id = ?1 AND node_id = ?2";
+
+/// The oldest result of one node's check.
+const OLDEST: &str =
+    "SELECT min(started_at) FROM check_result WHERE check_id = ?1 AND node_id = ?2";
+
+/// The newest result of one node's check, of any health.
+const LATEST: &str = "SELECT started_at FROM check_result WHERE check_id = ?1 AND node_id = ?2
+     ORDER BY started_at DESC LIMIT 1";
+
 /// For each of `check_ids` that `node_id` has an `up` result for, when it
-/// was last up. Each check costs a few lookups on the per-check indexes.
+/// was last up. Each check costs a few index seeks, plus a walk back over
+/// that node's results of the check since it was last up.
 pub(crate) fn last_up(
     conn: &Connection,
     node_id: &str,
     check_ids: &[String],
 ) -> Result<Vec<LastUp>> {
-    let mut latest = conn.prepare_cached(
-        "SELECT started_at FROM check_result
-         WHERE check_id = ?1 AND node_id = ?2 AND health = 'up'
-         ORDER BY started_at DESC LIMIT 1",
-    )?;
-    let mut ended = conn.prepare_cached(
-        "SELECT max(ended_at) FROM outage
-                         WHERE subject_kind = 'check' AND check_id = ?1 AND node_id = ?2",
-    )?;
-    let mut oldest = conn.prepare_cached(
-        "SELECT min(started_at) FROM check_result WHERE check_id = ?1 AND node_id = ?2",
-    )?;
+    let mut latest = conn.prepare_cached(LATEST_UP)?;
+    let mut ended = conn.prepare_cached(LAST_ENDED)?;
+    let mut oldest = conn.prepare_cached(OLDEST)?;
     let mut found = Vec::new();
     for check_id in check_ids {
         let Some(last_up_ms) = latest
@@ -138,18 +149,14 @@ pub(crate) fn last_up(
 }
 
 /// For each of `check_ids` that `node_id` has any result for, when the
-/// latest one started. Each lookup walks the per-check index
-/// (`check_id, started_at`) backwards and stops at the first row on
-/// `node_id`, so on a single node it reads one row however long the history.
+/// latest one started. Each check is one index seek, however long the
+/// history.
 pub(crate) fn latest_results(
     conn: &Connection,
     node_id: &str,
     check_ids: &[String],
 ) -> Result<Vec<LatestResult>> {
-    let mut latest = conn.prepare_cached(
-        "SELECT started_at FROM check_result WHERE check_id = ?1 AND node_id = ?2
-         ORDER BY started_at DESC LIMIT 1",
-    )?;
+    let mut latest = conn.prepare_cached(LATEST)?;
     let mut found = Vec::new();
     for check_id in check_ids {
         let started_at: Option<i64> = latest
@@ -163,4 +170,47 @@ pub(crate) fn latest_results(
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::Connection;
+
+    use super::{LAST_ENDED, LATEST, LATEST_UP, OLDEST};
+
+    /// Without the index a lookup of a check the node has no result for
+    /// reads all the node's results, or all the check's. Planned as the
+    /// server plans it: a migrated database that was never `ANALYZE`d.
+    #[tokio::test]
+    async fn each_lookup_of_a_nodes_check_seeks_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::DB_FILE);
+        crate::Store::open(&path).unwrap().close().await.unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for sql in [LATEST_UP, OLDEST, LATEST] {
+            let plan = plan(&conn, sql);
+            assert!(
+                plan.contains(
+                    "USING COVERING INDEX check_result_by_node_check (node_id=? AND check_id=?)"
+                ),
+                "{sql}: {plan}"
+            );
+            assert!(!plan.contains("TEMP B-TREE"), "{sql}: {plan}");
+        }
+        let plan = plan(&conn, LAST_ENDED);
+        assert!(
+            plan.contains("SEARCH outage USING") && plan.contains("check_id=?"),
+            "{plan}"
+        );
+    }
+
+    fn plan(conn: &Connection, sql: &str) -> String {
+        let mut statement = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let plan: Vec<String> = statement
+            .query_map(["check", "node"], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        plan.join("\n")
+    }
 }
